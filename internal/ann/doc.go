@@ -4,6 +4,6 @@
 // assignment and neighbour selection is bit-identical.
 //
 // DurableNode (durable.go) drives an HNSW through a raft.Host over TCP, backed by an
-// on-disk storage.Engine. A restarted node recovers its graph by replaying its own
+// on-disk storage.DB. A restarted node recovers its graph by replaying its own
 // persisted Raft log.
 package ann

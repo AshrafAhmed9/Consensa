@@ -139,6 +139,8 @@ Measured on an Apple M5, Go 1.26.
 - There is no runtime sharding; every node holds the whole index.
 - The log is never compacted or snapshotted, so it only grows.
 - Inserts and deletes compare against every stored vector, so building a large index is slow (5,000 vectors takes about 2 s). Search does not have this cost.
+- `Upsert` replies once the leader has written the entry to its own log, before a majority
+  has it. If the leader dies at that moment the write can be lost.
 - Reads are served from the local replica and can lag the leader.
 - No auth, TLS or metrics.
 

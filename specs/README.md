@@ -13,7 +13,7 @@ the actual safety argument, verified as a consequence of the model rather than a
 the invariant.
 
 Checked for `Phase \in {"old", "joint", "new"}` with `Old = {n1,n2,n3}`,
-`New = {n2,n3,n4}`, `Terms = {1}`: **0 violations**, 757–885 distinct states per run.
+`New = {n2,n3,n4}`, `Terms = {1}`: **0 violations**, 757 distinct states.
 
 **What this does NOT model, stated plainly:** the old → joint → new phase transition
 itself, and whether a leader elected before a transition remains valid after it. An
