@@ -35,6 +35,11 @@ func (h *HNSW) ApplyMutation(data []byte) error {
 	case "insert":
 		return h.Insert(m.ID, m.Vector)
 	case "delete":
+		// Deleting a missing ID must not fail: the entry is already committed, and an
+		// error here would make every replica retry it forever. Delete is idempotent.
+		if _, ok := h.nodes[m.ID]; !ok {
+			return nil
+		}
 		return h.Delete(m.ID)
 	default:
 		return errors.New("ann: unknown graph mutation")

@@ -60,3 +60,15 @@ func TestInsertNeverCreatesSelfLoop(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyMutationDeleteMissingIDIsNoop(t *testing.T) {
+	h, _ := NewHNSW(Config{Dimension: 2, M: 4, EFConstruction: 8, EFSearch: 8, Seed: 1})
+	del, _ := EncodeDeleteMutation("ghost")
+	if err := h.ApplyMutation(del); err != nil {
+		t.Fatalf("delete of unknown ID = %v, want nil", err)
+	}
+	ins, _ := EncodeMutation("a", []float32{1, 0})
+	if err := h.ApplyMutation(ins); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -14,6 +14,9 @@ type Ready struct {
 	Entries          []Entry
 	CommittedEntries []Entry
 	Messages         []Message
+	// LastIndex is the node's last log index. Persist stores it when Entries is non-empty
+	// so entries cut off the end of the log are not reloaded after a restart.
+	LastIndex uint64
 }
 
 // Node is one Raft replica. It does no I/O and starts no goroutines: time moves only when
@@ -154,6 +157,8 @@ func (n *node) proposeInternal(data []byte) error {
 	n.unstable = append(n.unstable, e)
 	n.match[n.id] = n.log.lastIndex()
 	n.broadcastAppend()
+	// With no other voters there are no replies to trigger a commit.
+	n.advanceCommit()
 	return nil
 }
 
@@ -188,7 +193,7 @@ func (n *node) Step(m Message) error {
 
 // Ready collects everything the caller still has to save, send and apply.
 func (n *node) Ready() Ready {
-	r := Ready{HardState: HardState{Term: n.term, Vote: n.vote, Commit: n.log.committed}, Entries: cloneEntries(n.unstable), Messages: append([]Message(nil), n.msgs...)}
+	r := Ready{HardState: HardState{Term: n.term, Vote: n.vote, Commit: n.log.committed}, Entries: cloneEntries(n.unstable), Messages: append([]Message(nil), n.msgs...), LastIndex: n.log.lastIndex()}
 	if n.log.applied < n.log.committed {
 		r.CommittedEntries = n.log.entriesFrom(n.log.applied + 1)
 		if len(r.CommittedEntries) > int(n.log.committed-n.log.applied) {
@@ -213,8 +218,12 @@ func (n *node) send(m Message)         { m.From = n.id; n.msgs = append(n.msgs, 
 // becomeFollower steps down (or stays a follower) in the given term.
 func (n *node) becomeFollower(term uint64, leader NodeID) {
 	n.role = Follower
+	// A vote belongs to a term. Only forget it when the term moves forward, or a leader's
+	// heartbeat in the same term would let us vote again and elect a second leader.
+	if term > n.term {
+		n.vote = 0
+	}
 	n.term = term
-	n.vote = 0
 	n.leader = uint64(leader)
 	n.votes = nil
 	n.preVote = false
@@ -277,10 +286,15 @@ func (n *node) handleAppend(m Message) {
 		n.recomputeMembership()
 		n.unstable = append(n.unstable, cloneEntries(m.Entries)...)
 	}
+	// Only the prefix this message verified matches the leader; a stale tail beyond it
+	// must be neither acked nor committed.
+	lastNew := m.Index + uint64(len(m.Entries))
 	if m.Commit > n.log.committed {
-		n.log.committed = min(m.Commit, n.log.lastIndex())
+		if c := min(m.Commit, lastNew); c > n.log.committed {
+			n.log.committed = c
+		}
 	}
-	n.send(Message{Type: MsgAppendResp, To: m.From, Term: n.term, Index: n.log.lastIndex()})
+	n.send(Message{Type: MsgAppendResp, To: m.From, Term: n.term, Index: lastNew})
 }
 
 // handleAppendResp updates what we know a follower has, and commits what a quorum has.

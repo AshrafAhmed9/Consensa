@@ -41,7 +41,7 @@ func TestRecoverNodeReplaysCommittedEntries(t *testing.T) {
 	}
 	persist := NewPersister(db)
 	entry := Entry{Index: 1, Term: 2, Data: []byte("set x")}
-	if err := persist.Persist(Ready{HardState: HardState{Term: 2, Vote: 1, Commit: 1}, Entries: []Entry{entry}}); err != nil {
+	if err := persist.Persist(Ready{HardState: HardState{Term: 2, Vote: 1, Commit: 1}, Entries: []Entry{entry}, LastIndex: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -76,7 +76,7 @@ func TestRecoverNodeRestoresUncommittedJointMembership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := persist.Persist(Ready{HardState: HardState{Term: 2}, Entries: []Entry{{Index: 1, Term: 2, Data: data}}}); err != nil {
+	if err := persist.Persist(Ready{HardState: HardState{Term: 2}, Entries: []Entry{{Index: 1, Term: 2, Data: data}}, LastIndex: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

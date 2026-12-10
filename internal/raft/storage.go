@@ -9,7 +9,12 @@ import (
 	"github.com/ashraf/consensa/internal/storage"
 )
 
-var hardStateKey = []byte("raft/hard-state")
+var (
+	hardStateKey = []byte("raft/hard-state")
+	// lastIndexKey holds the log end as of the last batch that wrote entries, so entries
+	// left on disk past a truncation are ignored on load (storage.DB has no Delete).
+	lastIndexKey = []byte("raft/last-index")
+)
 
 // Persister saves a node's durable state (term, vote and log) to the storage
 // engine. It must run before the node's messages are sent.
@@ -32,6 +37,11 @@ func (p *Persister) Persist(ready Ready) error {
 			return err
 		}
 		if err := p.db.Put(entryKey(entry.Index), data); err != nil {
+			return err
+		}
+	}
+	if len(ready.Entries) > 0 {
+		if err := p.db.Put(lastIndexKey, binary.BigEndian.AppendUint64(nil, ready.LastIndex)); err != nil {
 			return err
 		}
 	}
@@ -82,7 +92,16 @@ func RecoverNode(config Config, persister *Persister) (Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	lastIndex, hasLast := uint64(0), false
+	if data, err := persister.db.Get(lastIndexKey); err == nil && len(data) == 8 {
+		lastIndex, hasLast = binary.BigEndian.Uint64(data), true
+	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return nil, err
+	}
 	for _, entry := range entries {
+		if hasLast && entry.Index > lastIndex {
+			continue
+		}
 		if entry.Index <= recovered.log.lastIndex() {
 			continue
 		}

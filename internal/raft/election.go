@@ -25,6 +25,9 @@ func (n *node) startPreVote() {
 	for _, p := range n.votingPeers() {
 		n.send(Message{Type: MsgPreVote, To: p, Term: n.term + 1, Index: last, LogTerm: term})
 	}
+	if n.membership.HasQuorum(n.votes) {
+		n.startElection()
+	}
 }
 
 // handlePreVote answers a pre-vote: yes if the candidate's log is up to date. It never
@@ -62,6 +65,9 @@ func (n *node) startElection() {
 	last, term := n.lastLog()
 	for _, p := range n.votingPeers() {
 		n.send(Message{Type: MsgVote, To: p, Term: n.term, Index: last, LogTerm: term})
+	}
+	if n.membership.HasQuorum(n.votes) {
+		n.becomeLeader()
 	}
 }
 
