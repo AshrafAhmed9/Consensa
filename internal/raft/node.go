@@ -29,14 +29,6 @@ type Node interface {
 	Tick()
 	// Propose appends data to the log. Only the leader accepts it.
 	Propose([]byte) error
-	// ProposeConfChange starts a change of voters/learners using joint consensus (see
-	// confchange.go). Only the leader may call it, and only when no change is already
-	// running. The leader finishes the change itself once the first step commits.
-	ProposeConfChange(newVoters, newLearners []NodeID) error
-	// AddKnownPeer tells this node that id exists, which ProposeConfChange requires
-	// before id can be added as a voter or learner. It is local bookkeeping, not
-	// replicated, so call it on every node. It does nothing if id is already known.
-	AddKnownPeer(id NodeID)
 	// Ready returns the pending work, and Advance marks it as done.
 	Ready() Ready
 	Advance()
@@ -48,15 +40,9 @@ type Node interface {
 }
 
 type node struct {
-	id    NodeID
+	id NodeID
+	// peers is the fixed voter set, including this node.
 	peers []NodeID
-
-	// initialMembership is the configuration the node started with. membership is the one
-	// in effect now: the newest config entry in the log, or initialMembership if there is
-	// none. membershipIndex is that entry's log index.
-	initialMembership Membership
-	membership        Membership
-	membershipIndex   uint64
 
 	role                                                           Role
 	term, vote, leader                                             uint64
@@ -85,33 +71,11 @@ func NewNode(c Config) (Node, error) {
 	if !found {
 		return nil, errors.New("raft: local ID absent from peers")
 	}
-	learners := map[NodeID]bool{}
-	for _, l := range c.Learners {
-		isPeer := false
-		for _, p := range c.Peers {
-			isPeer = isPeer || p == l
-		}
-		if !isPeer {
-			return nil, errors.New("raft: learner must also be a peer")
-		}
-		learners[l] = true
-	}
-	if len(learners) >= len(c.Peers) {
-		return nil, errors.New("raft: at least one peer must be a voter")
-	}
-	voters := map[NodeID]bool{}
-	for _, p := range c.Peers {
-		if !learners[p] {
-			voters[p] = true
-		}
-	}
-	initial := Membership{Old: voters, New: map[NodeID]bool{}}
 	n := &node{
-		id: c.ID, peers: append([]NodeID(nil), c.Peers...), initialMembership: initial,
+		id: c.ID, peers: append([]NodeID(nil), c.Peers...),
 		log: newLog(), electionTick: c.ElectionTick, heartbeatTick: c.HeartbeatTick,
 		next: map[NodeID]uint64{}, match: map[NodeID]uint64{},
 	}
-	n.recomputeMembership()
 	return n, nil
 }
 
@@ -126,8 +90,7 @@ func (n *node) Tick() {
 			n.broadcastAppend()
 		}
 	}
-	// Learners and removed nodes never start elections: they could not win one.
-	if n.electionElapsed >= n.electionTick && n.role != Leader && n.isVoter(n.id) {
+	if n.electionElapsed >= n.electionTick && n.role != Leader {
 		n.electionElapsed = 0
 		n.startPreVote()
 	}
@@ -141,18 +104,11 @@ func (n *node) Propose(data []byte) error {
 	return n.proposeInternal(data)
 }
 
-// proposeInternal is the shared append path. Config changes go through it too, so they
-// are replicated and committed like any other entry.
+// proposeInternal appends one entry to the log and starts replicating it.
 func (n *node) proposeInternal(data []byte) error {
 	e := Entry{Index: n.log.lastIndex() + 1, Term: n.term, Data: data}
 	if err := n.log.append([]Entry{e}); err != nil {
 		return err
-	}
-	// A new config entry takes effect as soon as it is in the log, before it commits.
-	// Only config entries can change membership, so there is no need to rescan the log
-	// for ordinary data.
-	if _, ok := decodeConfChange(data); ok {
-		n.recomputeMembership()
 	}
 	n.unstable = append(n.unstable, e)
 	n.match[n.id] = n.log.lastIndex()
@@ -240,13 +196,6 @@ func (n *node) becomeLeader() {
 	for _, p := range n.peers {
 		n.next[p] = n.log.lastIndex() + 1
 	}
-	// If a joint config entry from a previous leader is still in the log, Raft will not
-	// commit it by counting replies alone, because it is from an old term. Appending an
-	// empty entry in our own term lets it commit without waiting for a client write.
-	if n.membership.Joint {
-		_ = n.proposeInternal(append([]byte(nil), jointLeaderNoop...))
-		return
-	}
 	n.broadcastAppend()
 }
 
@@ -282,8 +231,6 @@ func (n *node) handleAppend(m Message) {
 		return
 	}
 	if len(m.Entries) > 0 {
-		// Only a non-empty batch can change the log, so only then can membership change.
-		n.recomputeMembership()
 		n.unstable = append(n.unstable, cloneEntries(m.Entries)...)
 	}
 	// Only the prefix this message verified matches the leader; a stale tail beyond it
@@ -320,9 +267,7 @@ func (n *node) handleAppendResp(m Message) {
 // advanceCommit commits the highest entry that a quorum of voters has, if it is from the
 // current term (an older-term entry is only committed along with a newer one).
 //
-// Learners are not counted. While a membership change is joint, the quorum needs a
-// majority of both the old and new voters (see Membership). That check is not a simple
-// "n-th highest match index", so each candidate index is tried from the highest down.
+// Each candidate index is tried from the highest down.
 func (n *node) advanceCommit() {
 	candidates := map[uint64]bool{n.log.lastIndex(): true}
 	for _, m := range n.match {
@@ -347,30 +292,34 @@ func (n *node) advanceCommit() {
 				acked[p] = true
 			}
 		}
-		if n.membership.HasQuorum(acked) {
+		if n.hasQuorum(acked) {
 			n.log.committed = candidate
 			n.broadcastAppend()
-			n.maybeLeaveJointOrStepDown()
 			return
 		}
 	}
 }
 
-// maybeLeaveJointOrStepDown runs after the commit index moves. It does two things:
-//  1. Once the joint config entry has committed, the leader proposes the second entry
-//     that finishes the change.
-//  2. If the finished change removed this leader from the voters, it steps down.
-func (n *node) maybeLeaveJointOrStepDown() {
-	if n.role != Leader {
-		return
+// hasQuorum reports whether the nodes in votes are a majority of the voters.
+func (n *node) hasQuorum(votes map[NodeID]bool) bool {
+	count := 0
+	for _, p := range n.peers {
+		if votes[p] {
+			count++
+		}
 	}
-	if n.membership.Joint && n.log.committed >= n.membershipIndex {
-		_ = n.proposeLeaveJoint()
-		return
+	return count >= len(n.peers)/2+1
+}
+
+// otherPeers lists every voter except this node.
+func (n *node) otherPeers() []NodeID {
+	out := make([]NodeID, 0, len(n.peers))
+	for _, p := range n.peers {
+		if p != n.id {
+			out = append(out, p)
+		}
 	}
-	if !n.membership.Joint && !n.isVoter(n.id) {
-		n.becomeFollower(n.term, 0)
-	}
+	return out
 }
 
 // cloneEntries copies entries so later changes to the log do not affect them.

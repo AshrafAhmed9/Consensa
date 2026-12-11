@@ -116,8 +116,6 @@ func RecoverNode(config Config, persister *Persister) (Node, error) {
 	recovered.vote = hardState.Vote
 	recovered.log.committed = hardState.Commit
 	recovered.lastHard = hardState
-	// The log may hold a newer config entry than the snapshot does.
-	recovered.recomputeMembership()
 	return recovered, nil
 }
 

@@ -119,30 +119,6 @@ func (h *Host) Propose(data []byte) error {
 	return h.driveLocked()
 }
 
-// ProposeConfChange starts a change of voters (see confchange.go). Leader only.
-func (h *Host) ProposeConfChange(newVoters, newLearners []NodeID) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if err := h.node.ProposeConfChange(newVoters, newLearners); err != nil {
-		return err
-	}
-	return h.driveLocked()
-}
-
-// AddKnownPeer tells the node that id exists, so it can be named in a config change.
-// Call it on every node, together with AddPeer.
-func (h *Host) AddKnownPeer(id NodeID) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.node.AddKnownPeer(id)
-}
-
-// AddPeer teaches the transport the address of a new node, so messages to it can be
-// delivered. Call it on every node before the config change that adds the new node.
-func (h *Host) AddPeer(id NodeID, address string) {
-	h.transport.AddPeer(id, address)
-}
-
 // Close stops the peer listener. It does not close the caller-owned storage engine.
 func (h *Host) Close() error { return h.transport.Close() }
 
@@ -165,10 +141,8 @@ func (h *Host) driveLocked() error {
 		_ = h.transport.Send(message)
 	}
 	for _, entry := range ready.CommittedEntries {
-		if !isRaftInternalData(entry.Data) {
-			if err := h.apply(entry); err != nil {
-				return err
-			}
+		if err := h.apply(entry); err != nil {
+			return err
 		}
 	}
 	h.node.Advance()

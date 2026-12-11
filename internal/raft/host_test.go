@@ -48,45 +48,6 @@ func (a *applyLog) last(id NodeID) []byte {
 	return entries[len(entries)-1]
 }
 
-func TestHostDoesNotApplyInternalConfChangeEntries(t *testing.T) {
-	db, err := storage.Open(storage.Options{Dir: t.TempDir(), SyncEvery: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	n, err := NewNode(Config{ID: 1, Peers: []NodeID{1}, ElectionTick: 3, HeartbeatTick: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	state := n.(*node)
-	state.role, state.term = Leader, 1
-	if err := state.ProposeConfChange([]NodeID{1}, nil); err != nil {
-		t.Fatal(err)
-	}
-	noop := Entry{Index: state.log.lastIndex() + 1, Term: state.term, Data: append([]byte(nil), jointLeaderNoop...)}
-	if err := state.log.append([]Entry{noop}); err != nil {
-		t.Fatal(err)
-	}
-	state.unstable = append(state.unstable, noop)
-	state.log.committed = state.log.lastIndex()
-	applied := 0
-	transport, err := ListenTCP(1, "127.0.0.1:0", nil, func(Message) error { return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer transport.Close()
-	h := &Host{node: state, persister: NewPersister(db), transport: transport, apply: func(Entry) error {
-		applied++
-		return nil
-	}}
-	if err := h.driveLocked(); err != nil {
-		t.Fatal(err)
-	}
-	if applied != 0 {
-		t.Fatalf("application state machine received %d internal Raft entries", applied)
-	}
-}
-
 // freeTCPAddr reserves an OS-assigned loopback port and immediately releases it. There is
 // a theoretical reuse race between the Close and the caller's own Listen, but it is the
 // standard Go testing idiom for this and is not worth a two-phase listener handoff here.

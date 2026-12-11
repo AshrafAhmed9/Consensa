@@ -49,11 +49,7 @@ type Message struct {
 // Config is the starting setup of a node. The election timeout should be several
 // heartbeats, so normal heartbeat jitter does not trigger elections.
 type Config struct {
-	ID    NodeID
-	Peers []NodeID
-	// Learners are nodes in Peers that receive the log but do not vote. A new, empty node
-	// joins as a learner first so it can catch up without weakening fault tolerance, then
-	// is promoted to voter. Every learner must also be listed in Peers.
-	Learners                    []NodeID
+	ID                          NodeID
+	Peers                       []NodeID
 	ElectionTick, HeartbeatTick int
 }

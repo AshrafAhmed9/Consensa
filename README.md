@@ -54,7 +54,7 @@ the index, so a search can be answered by any node.
 
 | Path | What it is |
 |---|---|
-| `internal/raft` | Raft: leader election with pre-vote, log replication, learners, joint-consensus membership changes. The algorithm is a pure state machine; `Host` adds TCP and disk. |
+| `internal/raft` | Raft: leader election with pre-vote, log replication, fixed set of voters. The algorithm is a pure state machine; `Host` adds TCP and disk. |
 | `internal/storage` | Tiny key-value store (a checksummed log file plus an in-memory map) used as Raft's durable log. |
 | `internal/ann` | HNSW index and `DurableNode`, which applies Raft-committed inserts and deletes to it. A restarted node rebuilds its graph by replaying its own log. |
 | `internal/server`, `api/` | The gRPC service: `Upsert` (streaming), `Search` (streaming), `Delete`, `Status`. |
@@ -105,8 +105,8 @@ state in this harness. Real process kill and restart is covered separately by
 
 **TLA+.** `specs/membership.tla` checks that during joint consensus two different candidates
 can never both win the same term (quorum intersection). `specs/split.tla` checks that
-repeated range splits never leave a key unowned or owned twice. (The server does not shard
-yet, so that one is a model only.) Both are small models of
+repeated range splits never leave a key unowned or owned twice. (The server uses a fixed set
+of voters and does not shard yet, so both are models only.) Both are small models of
 one property each; `specs/README.md` says what they leave out. Run with
 `make -C specs check` (needs `java` and `specs/tla2tools.jar`).
 

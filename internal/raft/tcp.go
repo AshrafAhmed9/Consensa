@@ -46,13 +46,6 @@ func ListenTCP(id NodeID, address string, peers map[NodeID]string, handle func(M
 // Addr returns the address being listened on (useful when the port was chosen by the OS).
 func (t *TCPTransport) Addr() net.Addr { return t.listener.Addr() }
 
-// AddPeer registers or updates the address of a peer. It is safe to call while sending.
-func (t *TCPTransport) AddPeer(id NodeID, address string) {
-	t.peersMu.Lock()
-	defer t.peersMu.Unlock()
-	t.peers[id] = address
-}
-
 // Send delivers one message to its destination, or returns an error if the peer is
 // unknown or cannot be reached.
 func (t *TCPTransport) Send(message Message) error {
