@@ -1,9 +1,6 @@
-// Command annbench builds an HNSW index from a dataset file, runs the dataset's queries
-// against it, and prints the results as JSON.
-//
-// It does not compute recall itself. The Python script harness/bench/run_recall_benchmark.py
-// does that, by comparing these results with its own exact brute-force answers. Keeping
-// the two apart means the Go code is never trusted to mark its own homework.
+// Command annbench builds an HNSW index from a dataset file, runs its queries and
+// prints the results as JSON. Recall is scored in harness/bench/run_recall_benchmark.py
+// against brute-force answers.
 package main
 
 import (
@@ -74,7 +71,6 @@ func main() {
 		fatal(fmt.Errorf("-sweep: %w", err))
 	}
 
-	// Build the index and time how long it takes.
 	buildStart := time.Now()
 	index, err := ann.NewHNSW(ann.Config{Dimension: ds.Dimension, M: *m, EFConstruction: *efConstruction, EFSearch: efValues[0], Seed: *seed})
 	if err != nil {
@@ -87,7 +83,6 @@ func main() {
 	}
 	out := output{BuildMs: float64(time.Since(buildStart).Microseconds()) / 1000.0, NumVectors: len(ds.Vectors)}
 
-	// For each efSearch value, run every query and time the searches.
 	for _, ef := range efValues {
 		var totalSearch time.Duration
 		results := make([]queryResult, 0, len(ds.Queries))

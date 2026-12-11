@@ -19,7 +19,7 @@ jobs:
       - run: go vet ./...
       - uses: golangci/golangci-lint-action@v8
         with: {version: v2.13.2}
-      # -p 1 runs one package at a time: several tests start real Raft clusters, and running
-      # them all at once on a small CI machine makes their election timeouts flaky.
+      # -p 1: several tests start real Raft clusters and flake on election timeouts when run
+      # in parallel on a small CI box.
       - run: go test -race -p 1 ./...
       - run: python -m pytest harness

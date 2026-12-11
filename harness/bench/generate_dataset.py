@@ -1,9 +1,7 @@
-"""Generates a synthetic vector dataset for the recall benchmark. The same seed always
-gives the same data.
+"""Synthetic vector dataset for the recall benchmark. Same seed, same data.
 
-This is not a real embedding set. It is drawn from a mix of Gaussian clusters rather than
-uniform noise, because in high dimensions uniform points are all about the same distance
-apart, which makes nearest-neighbour search too easy to get right (or meaningless).
+Gaussian clusters, not uniform noise: in high dimensions uniform points are all about
+equally far apart, so nearest-neighbour search gets trivial or meaningless.
 """
 
 import argparse

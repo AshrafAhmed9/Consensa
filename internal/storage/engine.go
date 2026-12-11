@@ -22,7 +22,7 @@ type KV struct {
 	Key, Value []byte
 }
 
-// DB is the key-value store. A mutex makes it safe to share between goroutines.
+// DB is the key-value store. Safe for concurrent use.
 type DB struct {
 	mu     sync.RWMutex
 	wal    *wal
@@ -97,8 +97,7 @@ func (d *DB) Scan(start, end []byte) []KV {
 	return out
 }
 
-// Sync forces all writes so far onto disk (an fsync of the WAL). Use it with SyncEvery 0
-// to make a batch of writes durable with one fsync instead of one per write.
+// Sync fsyncs the WAL. With SyncEvery 0 it makes a batch durable with one fsync.
 func (d *DB) Sync() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

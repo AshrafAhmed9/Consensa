@@ -9,18 +9,11 @@ import (
 	"github.com/ashraf/consensa/internal/vector"
 )
 
-// HNSW (Hierarchical Navigable Small World) is a graph for approximate nearest-neighbour
-// search. Every vector is a node. Each node links to a few nearby nodes, and some nodes
-// also exist on higher "levels" that have fewer nodes and longer jumps.
+// HNSW (Malkov & Yashunin): layered proximity graph. Search drops greedily from the top
+// level, then widens on level 0.
 //
-// To search, start at the top level and repeatedly move to whichever neighbour is closest
-// to the query. Drop down a level when no neighbour is closer. On the bottom level,
-// explore more widely to collect the best candidates. This checks far fewer vectors than
-// comparing against all of them.
-//
-// This type is not safe for concurrent use, and it is deterministic: the same inserts in
-// the same order with the same Seed always build the same graph. That is what lets every
-// Raft replica end up with an identical graph.
+// Not safe for concurrent use. Deterministic: same inserts, same order, same Seed give the
+// same graph, which is how Raft replicas stay identical.
 
 // Config sets the shape of the graph.
 //   - Dimension: length of every vector.
@@ -67,8 +60,7 @@ func NewHNSW(c Config) (*HNSW, error) {
 // Validate checks that a vector has the right length and no NaN/infinite values.
 func (h *HNSW) Validate(v vector.Vector) error { return v.ValidateDimension(h.cfg.Dimension) }
 
-// level picks a random level for a new node. Higher levels are exponentially rarer,
-// so the upper levels stay small.
+// level draws a random level; higher levels are exponentially rarer.
 func (h *HNSW) level() int {
 	u := h.rng.Float64()
 	if u == 0 {
@@ -82,9 +74,8 @@ func (h *HNSW) level() int {
 // A replace must never fail: Raft has already committed the insert, and a failing
 // state machine would fail on it again after every restart.
 //
-// To place the new node, it finds its closest existing nodes on each level (by checking
-// every node, which is exact but slow for large graphs), picks a diverse subset of
-// them as neighbours, and links them both ways.
+// Candidates come from an exact scan of all nodes (slow on big graphs). selectDiverse
+// thins them and links go both ways.
 func (h *HNSW) Insert(id string, v vector.Vector) error {
 	if id == "" {
 		return errors.New("ann: empty ID")
@@ -143,9 +134,9 @@ func (h *HNSW) trim(n *node, l int) {
 	}
 }
 
-// Search returns up to k approximate nearest neighbours of q, closest first. ef is how
-// many candidates to track on the bottom level: bigger is slower but finds more of the
-// true nearest neighbours. If ef is 0 the configured EFSearch is used.
+// Search returns up to k approximate nearest neighbours of q, closest first. ef is the
+// level-0 candidate list size (bigger, slower, better recall). 0 means the configured
+// EFSearch.
 func (h *HNSW) Search(q vector.Vector, k, ef int) ([]Result, error) {
 	if err := q.ValidateDimension(h.cfg.Dimension); err != nil {
 		return nil, err
@@ -159,7 +150,6 @@ func (h *HNSW) Search(q vector.Vector, k, ef int) ([]Result, error) {
 	if len(h.nodes) == 0 {
 		return nil, nil
 	}
-	// Walk down from the top level, moving to the closest node found on each level.
 	entry := h.entry
 	for level := h.maxLevel; level > 0; level-- {
 		candidates := h.searchLayer(q, entry, level, 1)
@@ -167,7 +157,6 @@ func (h *HNSW) Search(q vector.Vector, k, ef int) ([]Result, error) {
 			entry = candidates[0].ID
 		}
 	}
-	// On the bottom level, search more widely.
 	rs := h.searchLayer(q, entry, 0, ef)
 	if len(rs) > k {
 		rs = rs[:k]
@@ -175,10 +164,8 @@ func (h *HNSW) Search(q vector.Vector, k, ef int) ([]Result, error) {
 	return rs, nil
 }
 
-// searchLayer walks one level of the graph starting at entry and returns the ef closest
-// nodes it found, closest first. It always expands the closest unexplored candidate, and
-// stops once that candidate is farther than the worst of the ef results, because
-// anything reached through it could only be worse.
+// searchLayer returns the ef closest nodes reachable from entry on one level, closest first.
+// Stops when the best unexplored candidate is worse than the worst kept result.
 func (h *HNSW) searchLayer(q vector.Vector, entry string, level, ef int) []Result {
 	start, ok := h.nodes[entry]
 	if !ok {
@@ -219,12 +206,8 @@ func (h *HNSW) searchLayer(q vector.Vector, entry string, level, ef int) []Resul
 	return best
 }
 
-// Delete removes a vector from the graph.
-//
-// Removing a node leaves its former neighbours with a missing link, so after dropping the
-// links to it, every node that now has fewer than M neighbours on a level looks for new
-// ones. Nodes are visited in sorted ID order and ties are broken by ID, so every replica
-// repairs the graph in exactly the same way.
+// Delete removes a vector. Neighbours left under M links on a level pick up new ones.
+// Visit order is sorted by ID and ties break by ID, so every replica repairs the same way.
 func (h *HNSW) Delete(id string) error {
 	if _, ok := h.nodes[id]; !ok {
 		return errors.New("ann: ID not found")
@@ -298,9 +281,9 @@ func (h *HNSW) closest(q vector.Vector, l, limit int, skip map[string]bool) []Re
 	return rs
 }
 
-// selectDiverse picks up to m neighbours from candidates (closest first). A candidate is
-// skipped if it is closer to an already-picked neighbour than to q. That spreads the
-// links in different directions instead of clumping them, which keeps long jumps.
+// selectDiverse picks up to m neighbours from candidates (closest first). A candidate
+// closer to an already-picked neighbour than to q is skipped (HNSW paper, neighbour
+// heuristic), which keeps links spread out and long jumps alive.
 func (h *HNSW) selectDiverse(q vector.Vector, candidates []Result, m int) []Result {
 	out := make([]Result, 0, m)
 	for _, c := range candidates {

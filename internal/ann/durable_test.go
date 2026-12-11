@@ -82,10 +82,9 @@ func waitForApplied(t *testing.T, n *DurableNode, want int, deadline time.Durati
 	t.Fatalf("replica applied %d mutations, want at least %d within %s", n.AppliedCount(), want, deadline)
 }
 
-// TestDurableNodeSurvivesRestart starts three replicas over real TCP, each with its own
-// directory, and inserts vectors. It then stops every node, restarts node 3 alone on its
-// old directory (no peers are running), and checks it can answer a nearest-neighbour
-// search using only what it recovered from its own log.
+// TestDurableNodeSurvivesRestart inserts into three replicas over TCP, stops them all,
+// restarts node 3 alone on its old dir (no peers up) and searches using only what it
+// recovered from its own log.
 func TestDurableNodeSurvivesRestart(t *testing.T) {
 	ids := []raft.NodeID{1, 2, 3}
 	addrs := map[raft.NodeID]string{1: freeAddr(t), 2: freeAddr(t), 3: freeAddr(t)}
@@ -144,11 +143,10 @@ func TestDurableNodeSurvivesRestart(t *testing.T) {
 		t.Fatalf("closing node 3: %v", err)
 	}
 
-	// Restart node 3 on the same directory. Peers 1 and 2 are named but not running.
-	// Recovered entries are only applied when the node is driven, so one local Tick below
-	// triggers the replay. A failed send to an unreachable peer must not block that
-	// (see driveLocked in raft/host.go). If the search is then correct, the data came
-	// entirely from node 3's own disk.
+	// Restart node 3 on the same dir. Peers 1 and 2 are named but down. Recovered entries only
+	// apply when the node is driven, so one local Tick triggers replay. A failed send to an
+	// unreachable peer must not block that (driveLocked in raft/host.go). A correct search
+	// then means the data came from node 3's disk.
 	restarted, err := NewDurableNode(DurableNodeConfig{
 		ID: 3, GroupPeers: ids, ListenAddress: addrs[3],
 		TransportPeers: map[raft.NodeID]string{1: addrs[1], 2: addrs[2]},

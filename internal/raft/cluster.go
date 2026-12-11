@@ -2,9 +2,9 @@ package raft
 
 import "errors"
 
-// Cluster is a whole Raft group running in one process, with messages passed by direct
-// function calls instead of a network. Nothing runs by itself: the caller calls Tick and
-// Deliver, so a test run is repeatable. Tests and the torture tool use it to inject faults.
+// Cluster is a Raft group in one process, messages passed by direct calls. Nothing runs on
+// its own; callers drive Tick and Deliver so runs repeat. Tests and cmd/torture inject
+// faults through it.
 type Cluster struct {
 	nodes   map[NodeID]Node
 	applied map[NodeID][][]byte
@@ -17,7 +17,6 @@ func NewCluster(ids []NodeID) (*Cluster, error) {
 	}
 	c := &Cluster{nodes: map[NodeID]Node{}, applied: map[NodeID][][]byte{}}
 	for position, id := range ids {
-		// Each node gets a slightly different election timeout so they don't all campaign at once.
 		n, err := NewNode(Config{ID: id, Peers: ids, ElectionTick: 3 + position, HeartbeatTick: 1})
 		if err != nil {
 			return nil, err
@@ -105,9 +104,8 @@ func (c *Cluster) ProposeFiltered(leader NodeID, data []byte, deliver func(Messa
 
 // Leader returns the node that is currently leader.
 //
-// After a partition, an isolated old leader can still think it is leader. If several
-// nodes claim leadership, the one with the highest term is the real one, because the
-// isolated node's term cannot pass the majority's.
+// An isolated old leader can still think it leads after a partition. With several
+// claimants the highest term wins, since the isolated node's term can't pass the majority's.
 func (c *Cluster) Leader() (NodeID, bool) {
 	var (
 		leader     NodeID

@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// Vector is an embedding: a list of float32 numbers.
+// Vector is a float32 embedding.
 type Vector []float32
 
 // ErrDimensionMismatch means a vector's length is not the length the index expects.

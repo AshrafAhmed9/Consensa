@@ -8,13 +8,9 @@ import (
 	"github.com/ashraf/consensa/internal/vector"
 )
 
-// DurableNode is one replica of the vector index. It joins three things:
-//   - a Raft host, which agrees with the other replicas on the order of inserts and deletes;
-//   - an on-disk store, where Raft saves its log;
-//   - an HNSW graph, which every committed insert or delete is applied to.
-//
-// The graph itself is never saved. After a restart the node replays its own Raft log
-// into an empty graph and ends up with the same graph as before.
+// DurableNode is one replica: Raft host (orders inserts and deletes), on-disk store for
+// Raft's log, and the HNSW graph that committed entries are applied to. The graph itself
+// isn't saved. A restart replays the Raft log into an empty one.
 type DurableNode struct {
 	mu    sync.RWMutex // guards index: Raft applies entries while searches run
 	host  *raft.Host
@@ -37,9 +33,8 @@ type DurableNodeConfig struct {
 	HeartbeatTick  int                    // defaults to 2
 }
 
-// NewDurableNode opens the store, builds an empty graph and starts the Raft host. If the
-// directory already holds a log, the committed entries are replayed into the graph the
-// first time the node is ticked, before it talks to any peer.
+// NewDurableNode opens the store, builds an empty graph and starts the Raft host. An
+// existing log is replayed on the first Tick, before any peer is contacted.
 func NewDurableNode(cfg DurableNodeConfig) (*DurableNode, error) {
 	db, err := storage.Open(storage.Options{Dir: cfg.StorageDir}) // Raft syncs once per batch of writes
 	if err != nil {
@@ -87,20 +82,18 @@ func (d *DurableNode) apply(entry raft.Entry) error {
 	return nil
 }
 
-// AppliedCount returns how many entries this node has applied. Insert and Delete return
-// as soon as the entry is proposed, not when it is committed, so callers that need to
-// see a write take effect (tests, mostly) poll this.
+// AppliedCount returns how many entries have been applied. Insert and Delete return when
+// the entry is proposed, not committed, so tests poll this.
 func (d *DurableNode) AppliedCount() int {
 	d.appliedMu.Lock()
 	defer d.appliedMu.Unlock()
 	return d.applied
 }
 
-// Tick moves this node's Raft clock forward. Call it regularly (for example every 50ms).
+// Tick advances the Raft clock. Call it every ~50ms.
 func (d *DurableNode) Tick() error { return d.host.Tick() }
 
-// Insert proposes adding or replacing a vector. It only works on the Raft leader; on any
-// other node it returns an error and the caller should try another node.
+// Insert proposes adding or replacing a vector. Leader only.
 func (d *DurableNode) Insert(id string, v vector.Vector) error {
 	data, err := EncodeMutation(id, v)
 	if err != nil {
@@ -118,9 +111,8 @@ func (d *DurableNode) Delete(id string) error {
 	return d.host.Propose(data)
 }
 
-// Search reads this node's own graph, so any node can answer, not just the leader. Once
-// an entry is applied, every replica's graph is identical. A replica that has not applied
-// the newest entries yet may return slightly older results.
+// Search reads this node's own graph, so any node can answer. A replica behind on applies
+// may return slightly older results.
 func (d *DurableNode) Search(query vector.Vector, k, ef int) ([]Result, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -145,8 +137,7 @@ func (d *DurableNode) Status() (leader raft.NodeID, term uint64, isLeader bool) 
 	return d.host.Leader(), term, role == raft.Leader
 }
 
-// Close stops the node and closes the store. It keeps the files, so a new node opened on
-// the same directory resumes where this one left off.
+// Close stops the node and closes the store. Files stay, so reopening the dir resumes.
 func (d *DurableNode) Close() error {
 	if err := d.host.Close(); err != nil {
 		return err

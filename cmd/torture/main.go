@@ -1,10 +1,9 @@
-// Command torture runs a small Raft cluster (internal/raft.Cluster, all in one process)
-// under a schedule of faults and prints the reads and writes a client would have seen, as
-// JSON. The Python harness (harness/torture) reads that and checks the history is
-// linearizable, meaning it could have come from a single correct copy of the data.
+// Command torture runs a Raft cluster (internal/raft.Cluster, one process) under a fault
+// schedule and prints the reads and writes a client saw, as JSON. harness/torture checks
+// that history for linearizability.
 //
-// The fault schedule comes in on stdin as JSON, produced from a seed by
-// harness/torture/nemesis.py, so the same seed always runs the same faults.
+// The schedule arrives on stdin as JSON from harness/torture/nemesis.py, so a seed replays
+// the same faults.
 package main
 
 import (
@@ -62,8 +61,7 @@ func main() {
 		fatal(err)
 	}
 
-	// Let the cluster elect a leader on a healthy network first, so faults hit a working
-	// cluster rather than one that never got started.
+	// Elect a leader on a healthy network first.
 	for i := 0; i < 3; i++ {
 		if err := cluster.TickFiltered(alwaysDeliver); err != nil {
 			fatal(err)
@@ -76,9 +74,8 @@ func main() {
 		deliver := alwaysDeliver
 		if f, ok := byStep[round]; ok {
 			target := raft.NodeID(f.Target%(*nodeCount)) + 1
-			// "partition" and "crash" are treated the same: the target node is cut off from
-			// every other node for this round. A real crash would also stop the node's
-			// clock, and that is not modeled here.
+			// "partition" and "crash" both cut the target off from everyone for the round. A real crash
+			// would also stop its clock; that isn't modeled.
 			deliver = isolate(target)
 		}
 		if err := cluster.TickFiltered(deliver); err != nil {
@@ -89,26 +86,23 @@ func main() {
 		if !hasLeader {
 			continue
 		}
-		// Send the write through the leader even if the fault just cut it off, as a real
-		// client would. An isolated leader cannot reach a quorum, so its write must not commit.
+		// Propose via the leader even if the fault just isolated it, like a client would. No
+		// quorum, so it must not commit.
 		value := fmt.Sprintf("v%d", round)
 		invokeAt := logical
 		respondAt := logical + 1
 		proposeErr := cluster.ProposeFiltered(leader, []byte(value), deliver)
 		logical += 2
-		// A nil error only means the leader added the entry to its own log. It does not
-		// mean a quorum committed it (an isolated leader still accepts proposals). So the
-		// write is only recorded if it shows up as applied on the leader.
+		// nil only means the leader appended to its own log (an isolated leader still accepts
+		// proposals). Record the write only if it shows up applied on the leader.
 		if proposeErr == nil {
 			if applied := cluster.Applied(leader); len(applied) > 0 && string(applied[len(applied)-1]) == value {
 				history = append(history, operation{Invocation: invokeAt, Response: respondAt, Kind: "write", Value: &value})
 			}
-			// Otherwise the write did not commit this round, so nothing is recorded.
 		}
 
-		// Read the latest applied value from whoever is leader now. The read starts at the
-		// instant the write finished, so the two overlap and the checker has real
-		// ordering questions to answer (a strictly sequential history is always linearizable).
+		// Read from the current leader, starting when the write finished. They overlap, so the
+		// checker has real ordering to resolve (a sequential history is always linearizable).
 		if readLeader, ok := cluster.Leader(); ok {
 			applied := cluster.Applied(readLeader)
 			var result *string

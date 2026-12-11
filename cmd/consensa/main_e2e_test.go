@@ -15,17 +15,11 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-// This test runs three separate OS processes of the real consensa binary, talking over
-// real TCP, each with its own data directory. It writes vectors, kills one process,
-// keeps writing through the other two, restarts the killed process on its old directory,
-// and checks that it serves the data again.
-//
-// It builds a binary and starts processes, so it is slower than the other tests and is
-// skipped with -short.
+// Three real consensa processes over TCP, one data dir each. Write, kill one, keep writing,
+// restart it on its old dir and check it serves the data. Slow, skipped with -short.
 
-// usedPorts remembers the ports freePort has handed out. Closing a listener frees the
-// port, and the OS can give the same port to the very next request, so freePort retries
-// if it sees a port it has already used.
+// usedPorts holds ports freePort already returned. The OS can hand out a just-closed port
+// again, so freePort retries on a repeat.
 var usedPorts = map[int]bool{}
 
 func freePort(t *testing.T) int {
@@ -88,9 +82,7 @@ func (n *e2eNode) kill(t *testing.T) {
 	n.cmd = nil
 }
 
-// waitForListening waits until something accepts TCP connections on addr. It dials
-// directly instead of using a gRPC connection, which would back off between retries.
-// Start-up (opening the disk store, then the listeners) takes a variable amount of time.
+// waitForListening dials addr directly. A gRPC connection would back off between retries.
 func waitForListening(t *testing.T, addr string, deadline time.Duration) {
 	t.Helper()
 	end := time.Now().Add(deadline)
@@ -117,8 +109,7 @@ func dialNode(t *testing.T, addr string) consensav1.ConsensaClient {
 	return consensav1.NewConsensaClient(conn)
 }
 
-// upsertUntilAccepted tries the insert on every node until one accepts it. Only the Raft
-// leader accepts writes, and the client does not know which node that is.
+// upsertUntilAccepted tries every node. Only the leader accepts.
 func upsertUntilAccepted(t *testing.T, clients []consensav1.ConsensaClient, id string, values []float32, deadline time.Duration) {
 	t.Helper()
 	end := time.Now().Add(deadline)
@@ -211,9 +202,7 @@ func TestConsensaBinaryThreeProcessClusterSurvivesKillAndRestart(t *testing.T) {
 	upsertUntilAccepted(t, clients, "b", []float32{0, 1, 0, 0}, 10*time.Second)
 	upsertUntilAccepted(t, clients, "c", []float32{0, 0, 1, 0}, 10*time.Second)
 
-	// Confirm the write actually reached every process, not just the one that accepted it,
-	// by polling search on each node until it agrees -- replication over real gRPC+TCP+disk
-	// processes, not an in-memory shortcut.
+	// Poll search on each node until all agree.
 	for _, id := range ids {
 		var results []*consensav1.SearchResult
 		end := time.Now().Add(10 * time.Second)
@@ -229,16 +218,12 @@ func TestConsensaBinaryThreeProcessClusterSurvivesKillAndRestart(t *testing.T) {
 		}
 	}
 
-	// Kill node 3's real process -- a hard kill, not a graceful shutdown -- then confirm the
-	// surviving two-process majority elects a new leader (if node 3 held it) and keeps
-	// accepting writes over real gRPC.
+	// Hard kill node 3. The other two must elect a leader if it held it, and keep accepting writes.
 	nodes[3].kill(t)
 	upsertUntilAccepted(t, clients[:2], "d", []float32{0, 0, 0, 1}, 10*time.Second)
 
-	// Restart node 3 as a new process on the same data directory, starting with an empty
-	// graph. It then has to serve the earlier vectors again. Nodes 1 and 2 are still
-	// running, so it could also catch up from them; ann.TestDurableNodeSurvivesRestart
-	// is the test that proves recovery from the node's own disk alone.
+	// Restart node 3 on its old dir with an empty graph. Nodes 1 and 2 could catch it up too;
+	// ann.TestDurableNodeSurvivesRestart covers recovery from its own disk alone.
 	nodes[3] = &e2eNode{
 		id: 3, raftAddr: nodes[3].raftAddr, grpcAddr: nodes[3].grpcAddr,
 		dataDir: nodes[3].dataDir, binary: binary, peersFlag: peerParts,

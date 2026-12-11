@@ -1,9 +1,7 @@
-// Package ann contains the HNSW approximate-nearest-neighbour index. Graph mutations are
-// explicit (see Mutation in persist.go) so Raft can replicate identical graph topology:
-// given the same mutation sequence and the same Config.Seed, every replica's level
-// assignment and neighbour selection is bit-identical.
+// Package ann is the HNSW nearest-neighbour index. Mutations are explicit (Mutation in
+// persist.go) so Raft can replicate them. Same mutation sequence and Config.Seed give
+// every replica the same graph.
 //
-// DurableNode (durable.go) drives an HNSW through a raft.Host over TCP, backed by an
-// on-disk storage.DB. A restarted node recovers its graph by replaying its own
-// persisted Raft log.
+// DurableNode (durable.go) runs an HNSW behind a raft.Host over TCP with a storage.DB.
+// A restarted node replays its own Raft log to rebuild the graph.
 package ann

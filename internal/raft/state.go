@@ -6,8 +6,6 @@ type NodeID uint64
 // Role is what a node is currently doing in the group.
 type Role uint8
 
-// A node starts as a Follower, becomes a Candidate when it asks for votes, and becomes
-// Leader if it wins.
 const (
 	Follower Role = iota
 	Candidate

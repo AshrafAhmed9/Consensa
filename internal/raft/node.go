@@ -19,9 +19,8 @@ type Ready struct {
 	LastIndex uint64
 }
 
-// Node is one Raft replica. It does no I/O and starts no goroutines: time moves only when
-// Tick is called, and messages come in through Step and go out through Ready. That makes
-// it easy to test.
+// Node is one Raft replica. No I/O, no goroutines. Time only moves on Tick, messages come
+// in through Step and leave through Ready.
 type Node interface {
 	// Step handles one message from another node.
 	Step(Message) error

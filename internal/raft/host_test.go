@@ -14,8 +14,8 @@ import (
 // covers the protocol itself; these cover the wiring around it (message framing, saving to
 // disk, a node failing).
 
-// applyLog records committed entries per node, guarded by its own mutex because Host.Apply
-// is invoked from whichever goroutine is driving that host's Tick/Step at the time.
+// applyLog records committed entries per node. Own mutex, since Apply runs on whichever
+// goroutine is driving that host.
 type applyLog struct {
 	mu      sync.Mutex
 	entries map[NodeID][][]byte
@@ -48,9 +48,8 @@ func (a *applyLog) last(id NodeID) []byte {
 	return entries[len(entries)-1]
 }
 
-// freeTCPAddr reserves an OS-assigned loopback port and immediately releases it. There is
-// a theoretical reuse race between the Close and the caller's own Listen, but it is the
-// standard Go testing idiom for this and is not worth a two-phase listener handoff here.
+// freeTCPAddr grabs a loopback port and releases it. Small reuse race before the caller
+// listens; fine for tests.
 func freeTCPAddr(t *testing.T) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -64,8 +63,8 @@ func freeTCPAddr(t *testing.T) string {
 	return addr
 }
 
-// testHost bundles one node's storage, persister, and transport so the test can crash and
-// recover it independently of its peers -- which is the entire point of the exercise.
+// testHost bundles one node's storage, persister and transport so a test can crash and
+// recover it on its own.
 type testHost struct {
 	id   NodeID
 	dir  string
@@ -103,10 +102,9 @@ func (h *testHost) close(t *testing.T) {
 	}
 }
 
-// TestHostStaggersEqualElectionTimeouts proves production Hosts never inherit the
-// simulator-only failure mode where otherwise identical replicas time out together and
-// split every election forever. The offset is deterministic, so a restarted replica
-// keeps the same timeout instead of introducing timing-dependent recovery behavior.
+// TestHostStaggersEqualElectionTimeouts checks production Hosts don't time out together
+// and split every election forever. The offset is deterministic, so a restarted replica
+// keeps its timeout.
 func TestHostStaggersEqualElectionTimeouts(t *testing.T) {
 	ids := []NodeID{1, 2, 3}
 	addrs := map[NodeID]string{1: freeTCPAddr(t), 2: freeTCPAddr(t), 3: freeTCPAddr(t)}
@@ -129,9 +127,8 @@ func TestHostStaggersEqualElectionTimeouts(t *testing.T) {
 	}
 }
 
-// driveHosts ticks every host in hosts on its own goroutine every tickInterval until stop
-// is closed. Ticking concurrently, rather than round-robin from the test goroutine, is
-// what actually exercises the mutex inside Host and the concurrent inbound TCP handlers.
+// driveHosts ticks each host on its own goroutine until stop is closed. Concurrent ticking
+// is what exercises the Host mutex and inbound TCP handlers.
 func driveHosts(hosts []*testHost, tickInterval time.Duration, stop <-chan struct{}) *sync.WaitGroup {
 	var wg sync.WaitGroup
 	for _, h := range hosts {
@@ -145,9 +142,8 @@ func driveHosts(hosts []*testHost, tickInterval time.Duration, stop <-chan struc
 				case <-stop:
 					return
 				case <-ticker.C:
-					// A tick error just means "not leader yet" or a transient dial failure
-					// against a peer that hasn't started listening yet; both are expected
-					// during startup and after a deliberate node failure in these tests.
+					// Tick errors are expected at startup (not leader yet, peer not listening) and after a
+					// deliberate node kill.
 					_ = h.host.Tick()
 				}
 			}
@@ -156,10 +152,8 @@ func driveHosts(hosts []*testHost, tickInterval time.Duration, stop <-chan struc
 	return &wg
 }
 
-// proposeToLeader retries Propose against every live host until one accepts it (i.e. is
-// leader) or deadline elapses. Host does not expose Role, which is deliberate -- Propose's
-// own "not leader" error is the real API a client has to handle, so the test uses exactly
-// that instead of reaching into node internals.
+// proposeToLeader retries Propose on each live host until one accepts or deadline passes.
+// Host doesn't expose Role on purpose; the "not leader" error is what clients get.
 func proposeToLeader(hosts []*testHost, data []byte, deadline time.Duration) error {
 	end := time.Now().Add(deadline)
 	lastErr := errors.New("no host accepted the proposal")
@@ -188,9 +182,8 @@ func waitForCount(t *testing.T, log *applyLog, id NodeID, want int, deadline tim
 	t.Fatalf("node %d: applied %d entries, want at least %d within %s", id, log.count(id), want, deadline)
 }
 
-// waitForLast waits for a particular command rather than an entry count. A crash test can
-// legitimately commit its leader-discovery probe before the crash, so a count alone does
-// not establish that the later post-failure command has reached the state machine.
+// waitForLast waits for a specific command, not a count. A crash test can commit its
+// leader-discovery probe before the crash, so a count says nothing about the later command.
 func waitForLast(t *testing.T, log *applyLog, id NodeID, want string, deadline time.Duration) {
 	t.Helper()
 	end := time.Now().Add(deadline)
@@ -203,10 +196,9 @@ func waitForLast(t *testing.T, log *applyLog, id NodeID, want string, deadline t
 	t.Fatalf("node %d: most recent applied entry is %q, want %q within %s", id, log.last(id), want, deadline)
 }
 
-// TestHostTCPClusterElectsAndReplicates proves the production transport, not just the pure
-// protocol: three Hosts on real loopback sockets, each backed by its own on-disk storage
-// engine via Persister, must elect a leader and replicate a proposal's exact bytes to every
-// follower's Apply callback.
+// TestHostTCPClusterElectsAndReplicates runs three Hosts on loopback sockets, each with its
+// own on-disk storage via Persister. They must elect a leader and replicate a proposal's
+// exact bytes to every Apply.
 func TestHostTCPClusterElectsAndReplicates(t *testing.T) {
 	ids := []NodeID{1, 2, 3}
 	addrs := map[NodeID]string{1: freeTCPAddr(t), 2: freeTCPAddr(t), 3: freeTCPAddr(t)}
@@ -241,10 +233,8 @@ func TestHostTCPClusterElectsAndReplicates(t *testing.T) {
 	}
 }
 
-// TestHostTCPClusterSurvivesLeaderFailure kills whichever node is currently leader --
-// closing its socket the way a crashed process would -- and confirms the surviving
-// majority elects a new leader over real TCP and keeps committing. This is the actual
-// distributed-systems claim the project makes; without this test that claim was untested.
+// TestHostTCPClusterSurvivesLeaderFailure closes the current leader's socket like a crashed
+// process. The surviving majority must elect a new leader over TCP and keep committing.
 func TestHostTCPClusterSurvivesLeaderFailure(t *testing.T) {
 	ids := []NodeID{1, 2, 3}
 	addrs := map[NodeID]string{1: freeTCPAddr(t), 2: freeTCPAddr(t), 3: freeTCPAddr(t)}
@@ -271,9 +261,8 @@ func TestHostTCPClusterSurvivesLeaderFailure(t *testing.T) {
 		waitForCount(t, log, id, 1, 15*time.Second)
 	}
 
-	// Find the current leader by trying Propose on each host with a tiny payload marker --
-	// whichever one accepts is leader. Discard that extra committed entry from bookkeeping
-	// is unnecessary here since we only assert counts increase monotonically below.
+	// Find the leader by proposing a marker on each host. The extra committed entry is fine,
+	// the asserts only check that counts grow.
 	var leader *testHost
 	var others []*testHost
 	for _, h := range hosts {
@@ -287,8 +276,7 @@ func TestHostTCPClusterSurvivesLeaderFailure(t *testing.T) {
 		t.Fatal("no leader found to fail")
 	}
 
-	// Kill the leader the way a real crash would: close its transport so peers see dial
-	// failures, not a clean shutdown message.
+	// Close the leader's transport so peers see dial failures, like a real crash.
 	if err := leader.host.Close(); err != nil {
 		t.Fatalf("closing leader transport: %v", err)
 	}
@@ -299,11 +287,9 @@ func TestHostTCPClusterSurvivesLeaderFailure(t *testing.T) {
 	if err := proposeToLeader(others, []byte("after failure"), 25*time.Second); err != nil {
 		t.Fatalf("no new leader emerged among survivors within the deadline: %v", err)
 	}
-	// "before failure" was durably committed to all three nodes before the kill; "probe"
-	// was sent but the leader was closed before its commit could be confirmed, so whether
-	// it lands is legitimately undefined (the new leader may or may not finish committing
-	// it while re-establishing its own term) and asserting on it would be flaky. What must
-	// hold, deterministically, is that the surviving majority keeps making progress: at
+	// "before failure" was on all three nodes before the kill. "probe" was sent but the leader
+	// closed before confirming it, so whether it lands is undefined and asserting on it
+	// would be flaky. The deterministic part is that the surviving majority keeps going, so at
 	// least the pre-failure entry plus the post-failure one.
 	for _, h := range others {
 		waitForLast(t, log, h.id, "after failure", 15*time.Second)

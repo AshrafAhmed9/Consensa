@@ -36,7 +36,6 @@ func main() {
 	}
 }
 
-// dial opens a connection to one node.
 func dial(addr string) consensav1.ConsensaClient {
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -58,7 +57,6 @@ func parseVector(s string) []float32 {
 	return out
 }
 
-// status prints each node's role.
 func status(args []string) {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	addrs := fs.String("addrs", "", "comma-separated gRPC addresses")
@@ -106,8 +104,8 @@ func upsert(args []string) {
 	fatal("no node accepted the write")
 }
 
-// search asks one node for the k nearest vectors. With -expect, it keeps asking until
-// the nearest result is the expected ID, which lets a node that is catching up finish.
+// search asks one node for the k nearest vectors. With -expect it retries until the top
+// result is that ID, so a node that's still catching up gets time.
 func search(args []string) {
 	fs := flag.NewFlagSet("search", flag.ExitOnError)
 	addr := fs.String("addr", "", "gRPC address of the node to ask")

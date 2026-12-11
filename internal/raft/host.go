@@ -17,9 +17,8 @@ type HostConfig struct {
 	Apply func(Entry) error
 }
 
-// Host connects a Raft Node to the real world: it saves state to disk, sends messages
-// over TCP and applies committed entries. All protocol decisions stay in the Node. One
-// mutex makes Tick, Step and Propose run one at a time.
+// Host wires a Raft Node to disk, TCP and the apply callback. Protocol decisions stay in
+// the Node. One mutex serialises Tick, Step and Propose.
 type Host struct {
 	mu        sync.Mutex
 	node      Node
@@ -34,9 +33,8 @@ func NewHost(config HostConfig) (*Host, error) {
 	if config.Persister == nil || config.Apply == nil {
 		return nil, errors.New("raft: host persister and apply callback required")
 	}
-	// Give each node a slightly different election timeout so they don't all start an
-	// election on the same tick. The offset is fixed (not random) so a restart behaves
-	// the same way.
+	// Per-node election timeout offset so they don't all campaign on the same tick. Fixed,
+	// not random, so a restart behaves the same.
 	raftConfig := config.Raft
 	raftConfig.ElectionTick += hostElectionStagger(raftConfig.ID, raftConfig.Peers, raftConfig.ElectionTick)
 	node, err := RecoverNode(raftConfig, config.Persister)
@@ -134,9 +132,8 @@ func (h *Host) driveLocked() error {
 	if err := h.persister.Persist(ready); err != nil {
 		return err
 	}
-	// A failed send to one peer must not stop the rest. The message is lost, but Raft
-	// resends on the next heartbeat. Stopping here would let one dead peer block
-	// replication to the healthy majority.
+	// A failed send to one peer must not stop the rest. That message is lost and Raft resends
+	// on the next heartbeat. Bailing out would let one dead peer block the healthy majority.
 	for _, message := range ready.Messages {
 		_ = h.transport.Send(message)
 	}

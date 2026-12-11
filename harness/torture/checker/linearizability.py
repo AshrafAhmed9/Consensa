@@ -1,11 +1,8 @@
-"""A small linearizability checker for a single register (one value that is read and written).
+"""Linearizability checker for a single register.
 
-A history is linearizable if its operations can be put in one order such that:
-  - every read returns the value of the latest write before it in that order, and
-  - an operation that finished before another began stays before it in that order.
-Operations that overlap in time may go in either order.
-
-The search tries every valid order, so it is only meant for short histories.
+A history is linearizable if the operations fit in one order where each read returns the
+latest earlier write and an operation that finished before another began stays before it.
+Overlapping operations can go either way. Brute-force search, short histories only.
 """
 
 from dataclasses import dataclass

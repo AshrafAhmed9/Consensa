@@ -1,7 +1,6 @@
-// Command consensa starts one replica of the vector store: a Raft host over TCP, backed by
-// an on-disk storage engine, with its own HNSW graph (internal/ann.DurableNode) applying
-// committed mutations. Every node in a deployment runs this same binary with the same
-// --peers list and a different --id.
+// Command consensa runs one replica: Raft host over TCP, on-disk store, and an HNSW graph
+// (internal/ann.DurableNode). All nodes run the same binary with the same --peers and a
+// different --id.
 package main
 
 import (

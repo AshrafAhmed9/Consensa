@@ -20,13 +20,12 @@ func buildTortureBinary(t *testing.T) string {
 	return bin
 }
 
-// TestTortureProducesValidHistory runs with no faults and checks the output has the
-// shape the Python checker expects, with both reads and writes, and that a fault-free
-// read always returns a value.
+// TestTortureProducesValidHistory runs with no faults. Checks the JSON shape the Python
+// checker expects and that reads return a value.
 func TestTortureProducesValidHistory(t *testing.T) {
 	bin := buildTortureBinary(t)
 	cmd := exec.Command(bin, "-nodes", "3", "-rounds", "15")
-	cmd.Stdin = bytes.NewReader([]byte("[]")) // no fault schedule at all
+	cmd.Stdin = bytes.NewReader([]byte("[]"))
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("running cmd/torture: %v", err)
@@ -73,9 +72,8 @@ func TestTortureProducesValidHistory(t *testing.T) {
 	}
 }
 
-// TestTortureRunsWithFaults checks that the binary accepts a fault schedule in the same
-// JSON shape nemesis.py produces, finishes, and prints valid JSON. It does not check
-// what the faults did to the history; the Python linearizability check does that.
+// TestTortureRunsWithFaults feeds a schedule in nemesis.py's format and checks the output
+// is valid JSON. Linearizability is checked in Python.
 func TestTortureRunsWithFaults(t *testing.T) {
 	bin := buildTortureBinary(t)
 	schedule, err := json.Marshal([]map[string]any{

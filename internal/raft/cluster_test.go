@@ -101,8 +101,7 @@ func TestFilteredMethodsMatchInPackageIsolation(t *testing.T) {
 	if got := c.Applied(leader); len(got) != 0 {
 		t.Fatalf("isolated leader applied %#v, want nothing committed while cut off from the majority", got)
 	}
-	// Reconnecting must let the previously isolated proposal actually commit -- proves
-	// isolation was transient (this round only), not a permanent, silently broken cluster.
+	// Reconnecting must let the isolated proposal commit.
 	if err := c.TickFiltered(func(Message) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
@@ -111,10 +110,9 @@ func TestFilteredMethodsMatchInPackageIsolation(t *testing.T) {
 	}
 }
 
-// TestLeaderPrefersHighestTermDuringSustainedIsolation proves Leader() does not report an
-// old isolated leader once the rest of the cluster has elected a new one at a higher
-// term. Leader() used to pick among the nodes calling themselves leader in random map
-// order, so it could flip between the old and new leader.
+// TestLeaderPrefersHighestTermDuringSustainedIsolation checks Leader() ignores an old
+// isolated leader once the rest elected a new one at a higher term. Picking among
+// self-declared leaders in map order would flip between them.
 func TestLeaderPrefersHighestTermDuringSustainedIsolation(t *testing.T) {
 	c, err := NewCluster([]NodeID{1, 2, 3, 4, 5})
 	if err != nil {
@@ -130,9 +128,8 @@ func TestLeaderPrefersHighestTermDuringSustainedIsolation(t *testing.T) {
 		t.Fatal("no leader elected")
 	}
 	isolate := func(m Message) bool { return m.From != staleLeader && m.To != staleLeader }
-	// Isolate the leader long enough for the majority's election timers (staggered
-	// 3..7 ticks in NewCluster) to elect a real replacement at a higher term, without
-	// ever reconnecting the stale leader.
+	// Isolate the leader long enough (timers are staggered 3..7 ticks in NewCluster) for the
+	// majority to elect a replacement at a higher term. Never reconnect the old one.
 	for i := 0; i < 10; i++ {
 		if err := c.TickFiltered(isolate); err != nil {
 			t.Fatal(err)
@@ -145,8 +142,7 @@ func TestLeaderPrefersHighestTermDuringSustainedIsolation(t *testing.T) {
 	if newLeader == staleLeader {
 		t.Fatalf("Leader() returned the isolated, stale leader (%d); the majority should have elected a real replacement", staleLeader)
 	}
-	// This is the property that actually matters: repeated calls must agree, not flip
-	// between the stale and real leader depending on map iteration.
+	// Repeated calls must agree.
 	for i := 0; i < 10; i++ {
 		if again, _ := c.Leader(); again != newLeader {
 			t.Fatalf("Leader() is unstable across repeated calls: got %d then %d", newLeader, again)
@@ -154,14 +150,12 @@ func TestLeaderPrefersHighestTermDuringSustainedIsolation(t *testing.T) {
 	}
 }
 
-// TestAsymmetricPartitionDisruptsHealthyLeader documents a known gap. Pre-vote stops a
-// node that was cut off and then reconnects from disrupting the cluster. It does not help
-// when one follower is permanently cut off from the leader only, while still reaching
-// every other follower. Votes are granted based only on how up to date the candidate's
-// log is, and nothing checks whether the voter still has a working leader (etcd calls
-// that check CheckQuorum, which is not implemented here). So that follower keeps winning
-// elections and displacing the healthy leader. The torture harness cannot produce this
-// case, because its faults always cut a node off from everyone.
+// TestAsymmetricPartitionDisruptsHealthyLeader documents a known gap. Pre-vote covers a
+// node that was cut off and then reconnects. It doesn't cover a follower permanently cut
+// off from the leader only. Votes go by log freshness alone, and there's no CheckQuorum
+// (etcd's name for it) to check the voter still has a leader, so that follower keeps
+// winning elections. The torture harness can't produce this since its faults isolate a
+// node from everyone.
 func TestAsymmetricPartitionDisruptsHealthyLeader(t *testing.T) {
 	c, err := NewCluster([]NodeID{1, 2, 3, 4, 5})
 	if err != nil {
@@ -184,9 +178,7 @@ func TestAsymmetricPartitionDisruptsHealthyLeader(t *testing.T) {
 		}
 	}
 
-	// Cut only the leader<->disruptor link. Every other pair, including
-	// disruptor<->every-other-follower, stays fully connected -- this is what makes it
-	// asymmetric rather than the harness's full isolation.
+	// Cut only leader<->disruptor. Every other pair stays connected, unlike the harness.
 	asymmetric := func(m Message) bool {
 		cutLink := (m.From == disruptor && m.To == leader) || (m.From == leader && m.To == disruptor)
 		return !cutLink

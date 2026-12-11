@@ -1,14 +1,8 @@
-"""Measures how good the Go HNSW index (cmd/annbench) is at finding true nearest neighbours.
+"""Recall@k and mean search time of the Go HNSW index (cmd/annbench), per efSearch.
 
-It does three things:
-  1. Computes the exact nearest neighbours for every query by brute force (recall.py).
-  2. Runs cmd/annbench, which builds the HNSW index and answers the same queries.
-  3. Reports recall@k (what fraction of the true top k the index returned) and the mean
-     search time, for each efSearch value.
-
-The dataset is synthetic (see generate_dataset.py), so these numbers say nothing about
-real embedding data. They are real measurements of the Go index, though: the ground
-truth is computed here in Python, not by the code being tested.
+Ground truth is brute force in Python (recall.py), so the Go code doesn't grade itself.
+The data is synthetic (generate_dataset.py), so the numbers say nothing about real
+embeddings.
 """
 
 import argparse

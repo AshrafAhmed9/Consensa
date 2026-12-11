@@ -15,9 +15,8 @@ func (l *raftLog) lastIndex() uint64 { return l.entries[len(l.entries)-1].Index 
 
 // term returns the term of the entry at index i, and false if we don't have it.
 //
-// Entries are always contiguous (append never leaves gaps), so the entry for index i sits
-// at position i - entries[0].Index. That makes this a direct lookup instead of a scan,
-// which matters because it runs on every append response, including heartbeats.
+// Entries are contiguous, so it's a direct offset lookup (i - entries[0].Index). Runs on
+// every append response, heartbeats included.
 func (l *raftLog) term(i uint64) (uint64, bool) {
 	base := l.entries[0].Index
 	if i < base {
